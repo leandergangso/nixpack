@@ -54,12 +54,17 @@ func placeOutput(src, out string) error {
 func archiveDir(src, out string) error {
 	prefix := "nixpack"
 
-	f, err := os.Create(out)
+	f, err := os.CreateTemp(filepath.Dir(out), ".nixpack-*.tar.tmp")
 	if err != nil {
 		return err
 	}
-	tw := tar.NewWriter(f)
+	tmp := f.Name()
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+	}
 
+	tw := tar.NewWriter(f)
 	err = filepath.WalkDir(src, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -111,14 +116,22 @@ func archiveDir(src, out string) error {
 	})
 	if err != nil {
 		_ = tw.Close()
-		_ = f.Close()
+		cleanup()
 		return err
 	}
 	if err := tw.Close(); err != nil {
-		_ = f.Close()
+		cleanup()
 		return err
 	}
-	return f.Close()
+	if err := f.Chmod(0o644); err != nil {
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, out)
 }
 
 func copyDir(src, dst string) error {
