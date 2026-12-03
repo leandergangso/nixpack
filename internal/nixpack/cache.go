@@ -52,6 +52,8 @@ func placeOutput(src, out string) error {
 }
 
 func archiveDir(src, out string) error {
+	prefix := "nixpack"
+
 	f, err := os.Create(out)
 	if err != nil {
 		return err
@@ -66,15 +68,12 @@ func archiveDir(src, out string) error {
 		if err != nil {
 			return err
 		}
-		if rel == "." {
-			return nil
-		}
 
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
+		if rel != "." && !info.IsDir() && !info.Mode().IsRegular() {
 			return nil
 		}
 
@@ -82,9 +81,15 @@ func archiveDir(src, out string) error {
 		if err != nil {
 			return err
 		}
-		header.Name = filepath.ToSlash(rel)
-		if info.IsDir() {
-			header.Name += "/"
+		if rel == "." {
+			header.Name = prefix + "/"
+			header.Typeflag = tar.TypeDir
+			header.Mode = 0o755
+		} else {
+			header.Name = prefix + "/" + filepath.ToSlash(rel)
+			if info.IsDir() {
+				header.Name += "/"
+			}
 		}
 		if err := tw.WriteHeader(header); err != nil {
 			return err
@@ -186,11 +191,12 @@ store paths needed by the packed installables, including Nix derivations
 
 If this came from a nixpack.tar archive, extract it first:
 
-    tar -xf nixpack.tar -C ./nixpack
+    tar -xf nixpack.tar
 
-Then copy the cache into the target store:
+This creates a nixpack/ directory containing the cache. Then copy it into the
+target store:
 
-    nix copy --all --no-check-sigs --from file:///absolute/path/to/this-directory
+    nix copy --all --no-check-sigs --from file:///absolute/path/to/nixpack
 
 The --no-check-sigs flag is needed because locally built cache entries are
 unsigned.

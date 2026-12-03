@@ -77,7 +77,7 @@ Use `-no-build` to skip building locally and pack only derivations plus source p
 Extract the default archive and restore it with `nix copy`:
 
 ```bash
-tar -xf nixpack.tar -C ./nixpack
+tar -xf nixpack.tar
 nix copy --all --no-check-sigs --from file:///absolute/path/to/nixpack
 ```
 

@@ -132,8 +132,8 @@ func Run(args []string, version string) error {
 	logf("\nSuccess: Packed %d store paths into %s in %.2fs\n",
 		len(paths), opts.Out, time.Since(started).Seconds())
 	if isTar(opts.Out) {
-		logf("On the target: tar -xf %s -C <directory>\n", opts.Out)
-		logf("Then: nix copy --all --no-check-sigs --from file://<directory>\n")
+		logf("On the target: tar -xf %s\n", opts.Out)
+		logf("Then: nix copy --all --no-check-sigs --from file:///absolute/path/to/nixpack\n")
 	} else {
 		logf("On the target: nix copy --all --no-check-sigs --from file://<path-to-%s>\n", filepath.Base(opts.Out))
 	}
