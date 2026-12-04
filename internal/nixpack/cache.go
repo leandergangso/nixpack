@@ -79,7 +79,7 @@ func archiveDir(src, out string) error {
 			return err
 		}
 		if rel != "." && !info.IsDir() && !info.Mode().IsRegular() {
-			return nil
+			return fmt.Errorf("unsupported file type in cache: %s", path)
 		}
 
 		header, err := tar.FileInfoHeader(info, "")
@@ -162,6 +162,9 @@ func copyDir(src, dst string) error {
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("unsupported file type in cache: %s", path)
 		}
 		return copyFile(path, target, info.Mode().Perm())
 	})

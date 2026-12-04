@@ -12,6 +12,19 @@ import (
 
 const defaultStoreDir = "/nix/store"
 
+func isStorePath(spec string) bool {
+	abs, err := filepath.Abs(spec)
+	if err != nil {
+		abs = filepath.Clean(spec)
+	}
+	dir := storeDir()
+	return abs == dir || strings.HasPrefix(abs, dir+string(os.PathSeparator))
+}
+
+func isDrvPath(spec string) bool {
+	return strings.HasSuffix(spec, ".drv")
+}
+
 type stringSet map[string]struct{}
 
 func newStringSet(paths ...string) stringSet {

@@ -173,12 +173,15 @@ func registeredPaths(paths []string) ([]string, error) {
 			return nil, fmt.Errorf("query path info: %w", err)
 		}
 	}
+	return parsePathInfo(out)
+}
 
+func parsePathInfo(data []byte) ([]string, error) {
 	var response struct {
 		Info     map[string]json.RawMessage `json:"info"`
 		StoreDir string                     `json:"storeDir"`
 	}
-	if err := json.Unmarshal(out, &response); err != nil {
+	if err := json.Unmarshal(data, &response); err != nil {
 		return nil, fmt.Errorf("parse path info: %w", err)
 	}
 
@@ -186,7 +189,7 @@ func registeredPaths(paths []string) ([]string, error) {
 	if response.Info == nil {
 		// Classic format: { "/nix/store/path": { ... } }
 		var classic map[string]json.RawMessage
-		if err := json.Unmarshal(out, &classic); err != nil {
+		if err := json.Unmarshal(data, &classic); err != nil {
 			return nil, fmt.Errorf("parse path info: %w", err)
 		}
 		for path, info := range classic {
@@ -219,16 +222,22 @@ func storeClosure(paths []string) ([]string, error) {
 	const chunkSize = 512
 	for start := 0; start < len(paths); start += chunkSize {
 		end := min(start+chunkSize, len(paths))
-		args := append([]string{"-qR"}, paths[start:end]...)
-		out, err := run("nix-store", args, nil)
+		chunk := paths[start:end]
+
+		out, err := run("nix", append([]string{"path-info", "--recursive", "--json", "--json-format", "2"}, chunk...), nil)
+		if err != nil {
+			// Older Nix versions do not have --json-format.
+			out, err = run("nix", append([]string{"path-info", "--recursive", "--json"}, chunk...), nil)
+			if err != nil {
+				return nil, fmt.Errorf("query store closure: %w", err)
+			}
+		}
+
+		items, err := parsePathInfo(out)
 		if err != nil {
 			return nil, fmt.Errorf("query store closure: %w", err)
 		}
-		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-			if line = strings.TrimSpace(line); line != "" {
-				set.add(line)
-			}
-		}
+		set.addAll(items)
 	}
 	return set.sorted(), nil
 }

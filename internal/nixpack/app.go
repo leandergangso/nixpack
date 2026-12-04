@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -42,80 +43,89 @@ func Run(args []string, version string) error {
 	if err := requireBin("nix"); err != nil {
 		return err
 	}
-	if err := requireBin("nix-store"); err != nil {
-		return err
-	}
 
 	started := time.Now()
 
-	plain, nixFiles := splitInstallables(specs)
-
-	logln("==> Resolving derivations")
-	top, err := resolveAll(plain, nixFiles, false)
-	if err != nil {
-		return err
-	}
-	for _, drvPath := range top.sorted() {
-		logf("  %s\n", drvPath)
-	}
-
-	graph := top
-	if opts.BuildDeps {
-		logln("==> Resolving build dependency graph")
-		graph, err = resolveAll(plain, nixFiles, true)
-		if err != nil {
-			return err
-		}
-		logf("  %d derivations in closure\n", len(graph))
-	}
+	plain, nixFiles, storePaths := splitInstallables(specs)
 
 	paths := newStringSet()
 	outputs := newStringSet()
-	for drvPath := range top {
-		paths.add(drvPath)
-	}
 
-	if opts.NoBuild {
-		logln("==> Skipping build (-no-build)")
-	} else {
-		logf("==> Building %d installable(s)\n", len(specs))
-		results, err := buildAll(plain, nixFiles)
+	if len(plain) > 0 || len(nixFiles) > 0 {
+		logln("==> Resolving derivations")
+		top, err := resolveAll(plain, nixFiles, false)
 		if err != nil {
 			return err
 		}
-		for _, r := range results {
-			if r.DrvPath != "" {
-				paths.add(r.DrvPath)
+		for _, drvPath := range top.sorted() {
+			logf("  %s\n", drvPath)
+		}
+
+		graph := top
+		if opts.BuildDeps {
+			logln("==> Resolving build dependency graph")
+			graph, err = resolveAll(plain, nixFiles, true)
+			if err != nil {
+				return err
 			}
-			for _, p := range r.Outputs {
-				if p != "" {
-					outputs.add(p)
+			logf("  %d derivations in closure\n", len(graph))
+		}
+
+		for drvPath := range top {
+			paths.add(drvPath)
+		}
+
+		if opts.NoBuild {
+			logln("==> Skipping build (-no-build)")
+		} else {
+			logf("==> Building %d installable(s)\n", len(plain)+len(nixFiles))
+			results, err := buildAll(plain, nixFiles)
+			if err != nil {
+				return err
+			}
+			for _, r := range results {
+				if r.DrvPath != "" {
+					paths.add(r.DrvPath)
+				}
+				for _, p := range r.Outputs {
+					if p != "" {
+						outputs.add(p)
+					}
 				}
 			}
 		}
-	}
 
-	// Derivation outputs cover store-path installables and the -no-build case.
-	for _, d := range top {
-		outputs.addAll(d.outputs)
-	}
-
-	if opts.BuildDeps {
-		for _, d := range graph {
-			paths.add(d.path)
-			paths.addAll(d.srcs)
+		// Derivation outputs cover store-path installables and the -no-build case.
+		for _, d := range top {
 			outputs.addAll(d.outputs)
 		}
+
+		if opts.BuildDeps {
+			for _, d := range graph {
+				paths.add(d.path)
+				paths.addAll(d.srcs)
+				outputs.addAll(d.outputs)
+			}
+		}
+
+		// Use nix path-info so unregistered leftovers from failed builds are not
+		// included in the cache.
+		registered, err := registeredPaths(outputs.sorted())
+		if err != nil {
+			return err
+		}
+		outputs = newStringSet(registered...)
+		paths.addAll(outputs.sorted())
 	}
 
-	// Use nix path-info so unregistered leftovers from failed builds are not
-	// included in the cache.
-	registered, err := registeredPaths(outputs.sorted())
-	if err != nil {
-		return err
+	if len(storePaths) > 0 {
+		logf("==> Including %d store path(s)\n", len(storePaths))
+		paths.addAll(storePaths)
 	}
-	outputs = newStringSet(registered...)
-	paths.addAll(outputs.sorted())
+
+	if len(paths) == 0 {
+		return fmt.Errorf("no store paths to pack")
+	}
 
 	logf("==> Computing store closure (%d seed paths)\n", len(paths))
 	closure, err := storeClosure(paths.sorted())
@@ -140,15 +150,18 @@ func Run(args []string, version string) error {
 	return nil
 }
 
-func splitInstallables(specs []string) (plain, nixFiles []string) {
+func splitInstallables(specs []string) (plain, nixFiles, storePaths []string) {
 	for _, spec := range specs {
-		if filepath.Ext(spec) == ".nix" {
+		switch {
+		case filepath.Ext(spec) == ".nix":
 			nixFiles = append(nixFiles, spec)
-		} else {
+		case isStorePath(spec) && !isDrvPath(spec):
+			storePaths = append(storePaths, spec)
+		default:
 			plain = append(plain, spec)
 		}
 	}
-	return plain, nixFiles
+	return plain, nixFiles, storePaths
 }
 
 func resolveAll(plain, nixFiles []string, recursive bool) (drvGraph, error) {
@@ -197,19 +210,23 @@ func parseFlags(args []string, version string) (options, []string, *flag.FlagSet
 
 	var opts options
 	fs.StringVar(&opts.Out, "out", defaultOutput, "output .tar archive or directory")
-	fs.StringVar(&opts.File, "file", "", "file with installables (one per line)")
+	fs.StringVar(&opts.File, "file", "", "file with installables/store paths (one per line; use - for stdin)")
 	fs.BoolVar(&opts.BuildDeps, "build-deps", false, "include outputs of all build-time dependencies")
-	fs.BoolVar(&opts.NoBuild, "no-build", false, "do not build installables locally (pack derivations only)")
+	fs.BoolVar(&opts.NoBuild, "no-build", false, "do not build installables (pack derivations/sources only)")
 
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "%s %s — Bundle Nix derivations into a portable binary cache.\n\n", program, version)
+		fmt.Fprintf(fs.Output(), "%s %s — Bundle Nix installables into a portable binary cache.\n\n", program, version)
 		fmt.Fprintf(fs.Output(), "Usage:\n")
-		fmt.Fprintf(fs.Output(), "  %s [flags] <installable...>\n\n", program)
+		fmt.Fprintf(fs.Output(), "  %s [flags] <installable|store-path|file...>\n\n", program)
 		fmt.Fprintf(fs.Output(), "Examples:\n")
 		fmt.Fprintf(fs.Output(), "  %s nixpkgs#hello\n", program)
 		fmt.Fprintf(fs.Output(), "  %s .#app -build-deps -out ./cache\n", program)
+		fmt.Fprintf(fs.Output(), "  %s /nix/store/...-hello -out hello.tar\n", program)
 		fmt.Fprintf(fs.Output(), "  %s -file packages.txt -out nixpack.tar\n", program)
 		fmt.Fprintf(fs.Output(), "  %s -no-build /nix/store/...-hello.drv\n\n", program)
+		fmt.Fprintf(fs.Output(), "Restore:\n")
+		fmt.Fprintf(fs.Output(), "  tar -xf nixpack.tar\n")
+		fmt.Fprintf(fs.Output(), "  nix copy --all --no-check-sigs --from file:///absolute/path/to/nixpack\n\n")
 		fmt.Fprintf(fs.Output(), "Flags:\n")
 		fs.PrintDefaults()
 	}
@@ -265,6 +282,9 @@ func collectSpecs(args []string, file string) ([]string, error) {
 // isSpecFile reports whether an argument should be read as a list of
 // installables. Derivations and store paths are installables, not lists.
 func isSpecFile(arg string) bool {
+	if arg == "-" {
+		return true
+	}
 	info, err := os.Stat(arg)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
@@ -281,19 +301,25 @@ func isSpecFile(arg string) bool {
 }
 
 func readSpecsFile(path string) ([]string, error) {
+	if path == "-" {
+		return readSpecs(os.Stdin, "stdin")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return readSpecs(f, path)
+}
 
+func readSpecs(r io.Reader, name string) ([]string, error) {
 	var specs []string
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		specs = append(specs, scanner.Text())
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
 	return specs, nil
 }
