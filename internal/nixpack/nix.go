@@ -59,7 +59,6 @@ func storeDir() string {
 	return defaultStoreDir
 }
 
-// storePath expands basenames returned by newer versions of `nix derivation show`.
 func storePath(name string) string {
 	if strings.HasPrefix(name, "/") {
 		return name
@@ -74,7 +73,6 @@ func requireBin(name string) error {
 	return nil
 }
 
-// run executes a command and captures both stdout and stderr.
 func run(name string, args []string, stdin []byte) ([]byte, error) {
 	cmd := exec.Command(name, args...)
 	if stdin != nil {
@@ -98,8 +96,6 @@ func run(name string, args []string, stdin []byte) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// runStream executes a command while forwarding its stderr to the user. Used
-// for long-running commands (nix build, nix copy) that print useful progress.
 func runStream(name string, args []string, stdin []byte) ([]byte, error) {
 	cmd := exec.Command(name, args...)
 	if stdin != nil {

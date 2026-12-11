@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// derivation is the small subset of a Nix derivation we care about.
 type derivation struct {
 	path    string
 	outputs []string
@@ -26,8 +25,6 @@ func (g drvGraph) sorted() []string {
 	return out
 }
 
-// rawDerivation supports both the classic and the v4 derivation JSON formats
-// emitted by `nix derivation show`.
 type rawDerivation struct {
 	Outputs map[string]struct {
 		Path string `json:"path"`
@@ -43,8 +40,6 @@ type buildResult struct {
 	Outputs map[string]string `json:"outputs"`
 }
 
-// resolveDerivations evaluates installables into derivations. With recursive
-// set, the full input graph (build-time dependencies) is returned.
 func resolveDerivations(specs []string, recursive bool) (drvGraph, error) {
 	args := []string{"derivation", "show", "--no-pretty"}
 	if recursive {
@@ -59,7 +54,6 @@ func resolveDerivations(specs []string, recursive bool) (drvGraph, error) {
 	return parseDerivationGraph(out)
 }
 
-// resolveDerivationFile handles legacy .nix files, which need --file.
 func resolveDerivationFile(path string, recursive bool) (drvGraph, error) {
 	args := []string{"derivation", "show", "--no-pretty"}
 	if recursive {
@@ -83,7 +77,6 @@ func parseDerivationGraph(data []byte) (drvGraph, error) {
 
 	raw := wrapped.Derivations
 	if raw == nil {
-		// Classic format: { "/nix/store/...drv": { ... } }
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return nil, fmt.Errorf("parse derivation output: %w", err)
 		}
@@ -114,8 +107,6 @@ func parseDerivationGraph(data []byte) (drvGraph, error) {
 	return graph, nil
 }
 
-// buildInstallables builds the installables locally so their outputs (and the
-// outputs of their dependencies) exist in the store before packing.
 func buildInstallables(specs []string) ([]buildResult, error) {
 	args := append([]string{"build", "--no-link", "--json"}, specs...)
 	out, err := runStream("nix", args, nil)
@@ -125,7 +116,6 @@ func buildInstallables(specs []string) ([]buildResult, error) {
 	return parseBuildOutput(out)
 }
 
-// buildFile builds a legacy .nix file.
 func buildFile(path string) ([]buildResult, error) {
 	out, err := runStream("nix", []string{"build", "--no-link", "--json", "--file", path}, nil)
 	if err != nil {
@@ -157,8 +147,6 @@ func parseBuildOutput(data []byte) ([]buildResult, error) {
 	return results, nil
 }
 
-// registeredPaths filters out store paths that are not registered in the
-// local store (e.g. leftovers from a failed build).
 func registeredPaths(paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -187,7 +175,6 @@ func parsePathInfo(data []byte) ([]string, error) {
 
 	set := newStringSet()
 	if response.Info == nil {
-		// Classic format: { "/nix/store/path": { ... } }
 		var classic map[string]json.RawMessage
 		if err := json.Unmarshal(data, &classic); err != nil {
 			return nil, fmt.Errorf("parse path info: %w", err)
@@ -212,7 +199,6 @@ func parsePathInfo(data []byte) ([]string, error) {
 	return set.sorted(), nil
 }
 
-// storeClosure returns the transitive closure of the given store paths.
 func storeClosure(paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil

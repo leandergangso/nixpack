@@ -25,7 +25,6 @@ type options struct {
 	NoBuild   bool
 }
 
-// Run is the CLI entry point.
 func Run(args []string, version string) error {
 	opts, args, fs := parseFlags(args, version)
 
@@ -239,9 +238,6 @@ func parseFlags(args []string, version string) (options, []string, *flag.FlagSet
 	return opts, fs.Args(), fs
 }
 
-// collectSpecs turns command line arguments into installables. Existing
-// regular files are read as lists of installables, except for .nix files,
-// which are installables themselves.
 func collectSpecs(args []string, file string) ([]string, error) {
 	var specs []string
 
@@ -276,11 +272,10 @@ func collectSpecs(args []string, file string) ([]string, error) {
 			add(line)
 		}
 	}
+
 	return specs, nil
 }
 
-// isSpecFile reports whether an argument should be read as a list of
-// installables. Derivations and store paths are installables, not lists.
 func isSpecFile(arg string) bool {
 	if arg == "-" {
 		return true

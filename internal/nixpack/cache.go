@@ -11,8 +11,6 @@ import (
 	"strings"
 )
 
-// writeCache creates a Nix binary cache from the given store paths and places
-// it at out, either as a directory or as a tarball.
 func writeCache(paths []string, out string) error {
 	tmp, err := os.MkdirTemp("", "nixpack-*")
 	if err != nil {
